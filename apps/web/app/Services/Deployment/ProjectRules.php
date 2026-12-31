@@ -45,7 +45,10 @@ final class ProjectRules
 
     public static function githubRepository(string $url): ?string
     {
-        if (!preg_match('~^(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?$~Di', $url, $match)) {
+        // Existing local HTTPS Git credentials may be present in origin. Match
+        // only an exact github.com host and return the repository identity;
+        // the user-info portion is never captured, logged, or persisted.
+        if (strlen($url) > 2048 || !preg_match('~^(?:https://(?:(?:[A-Za-z0-9._+:-]|%[A-Fa-f0-9]{2})+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?$~Di', $url, $match)) {
             return null;
         }
         return strtolower($match[1]);
