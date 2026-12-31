@@ -92,5 +92,7 @@ Route::middleware(['auth', 'admin'])->prefix('admin/deployments')->name('admin.d
     Route::get('/', [\App\Http\Controllers\Admin\DeploymentController::class, 'index'])->name('index');
     Route::get('/data', [\App\Http\Controllers\Admin\DeploymentController::class, 'data'])->middleware('throttle:deployment-status')->name('data');
     Route::post('/scan', [\App\Http\Controllers\Admin\DeploymentController::class, 'requestScan'])->middleware('throttle:deployment-scan')->name('scan');
+    Route::post('/settings', [\App\Http\Controllers\Admin\DeploymentController::class, 'configure'])->middleware('throttle:deployment-settings')->name('settings');
+    Route::post('/preferences', [\App\Http\Controllers\Admin\DeploymentController::class, 'preferences'])->middleware('throttle:deployment-settings')->name('preferences');
     Route::post('/queue', [\App\Http\Controllers\Admin\DeploymentController::class, 'queue'])->middleware('throttle:deployment-approval')->name('queue');
 });

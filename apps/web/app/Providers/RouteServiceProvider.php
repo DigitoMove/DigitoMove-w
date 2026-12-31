@@ -52,6 +52,7 @@ class RouteServiceProvider extends ServiceProvider
         });
         RateLimiter::for('deployment-status', fn (Request $request) => Limit::perMinute(60)->by($request->user()?->id ?: $request->ip()));
         RateLimiter::for('deployment-scan', fn (Request $request) => Limit::perMinute(2)->by($request->user()?->id ?: $request->ip()));
+        RateLimiter::for('deployment-settings', fn (Request $request) => Limit::perMinute(5)->by($request->user()?->id ?: $request->ip()));
         RateLimiter::for('deployment-approval', fn (Request $request) => Limit::perMinute(5)->by($request->user()?->id ?: $request->ip()));
     }
 }
