@@ -86,3 +86,11 @@ Route::get('/admin/invoices/{invoice}/receipt', [\App\Http\Controllers\Billing\A
 Route::post('/admin/invoices/{invoice}/mark-paid', [\App\Http\Controllers\Billing\AdminInvoiceController::class, 'markPaid'])->middleware(['auth', 'admin'])->name('admin.invoices.mark-paid');
 
 Route::get('/invoices/{token}/checkout', [\App\Http\Controllers\Billing\PublicInvoiceController::class, 'confirmPhone'])->name('invoices.confirm-phone');
+
+// Hosting deployment control is disabled until the hosting owner configures it.
+Route::middleware(['auth', 'admin'])->prefix('admin/deployments')->name('admin.deployments.')->group(function () {
+    Route::get('/', [\App\Http\Controllers\Admin\DeploymentController::class, 'index'])->name('index');
+    Route::get('/data', [\App\Http\Controllers\Admin\DeploymentController::class, 'data'])->middleware('throttle:deployment-status')->name('data');
+    Route::post('/scan', [\App\Http\Controllers\Admin\DeploymentController::class, 'requestScan'])->middleware('throttle:deployment-scan')->name('scan');
+    Route::post('/queue', [\App\Http\Controllers\Admin\DeploymentController::class, 'queue'])->middleware('throttle:deployment-approval')->name('queue');
+});
