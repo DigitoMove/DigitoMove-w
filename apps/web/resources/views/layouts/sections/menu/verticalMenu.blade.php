@@ -67,6 +67,11 @@
     </li>
     @endif
     @endforeach
+    @if(config('deployments.enabled') && auth()->user()?->role === 'admin' && (string) config('deployments.owner_id') === (string) auth()->id())
+    <li class="menu-item {{ request()->routeIs('admin.deployments.*') ? 'active' : '' }}">
+      <a href="{{ route('admin.deployments.index') }}" class="menu-link"><i class="menu-icon tf-icons bx bx-cloud-upload"></i><div>Deployment Center</div></a>
+    </li>
+    @endif
   </ul>
 
 </aside>

@@ -16,6 +16,13 @@ class Kernel extends ConsoleKernel
     protected function schedule(Schedule $schedule)
     {
         $schedule->command('invoices:reconcile')->everyFiveMinutes()->withoutOverlapping();
+        if (config('deployments.enabled')) {
+            $schedule->command('deployments:scan')->everyMinute()
+                ->withoutOverlapping(5)->runInBackground();
+            if (config('deployments.execution_enabled')) {
+                $schedule->command('deployments:work')->everyMinute()->withoutOverlapping(65)->runInBackground();
+            }
+        }
     }
 
     /**
