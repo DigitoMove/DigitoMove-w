@@ -26,7 +26,7 @@ class DeploymentWorkerTest extends TestCase
         mkdir($this->repo.'/.git', 0700, true);
         mkdir($this->fixture.'/domains/unapproved/.git', 0700, true);
         file_put_contents($this->repo.'/.git/HEAD', "ref: refs/heads/main\n");
-        file_put_contents($this->repo.'/.git/config', "[remote \"origin\"]\n url = git@github.com:DigitoMove/demo.git\n");
+        file_put_contents($this->repo.'/.git/config', "[remote \"origin\"]\n url = https://fixture-user:fixture-only-token@github.com/DigitoMove/demo.git\n");
         file_put_contents($this->repo.'/.git/local', str_repeat('a', 40));
         file_put_contents($this->repo.'/.git/remote', str_repeat('b', 40));
         file_put_contents($this->repo.'/artisan', '<?php // fixture only');
@@ -38,7 +38,7 @@ class DeploymentWorkerTest extends TestCase
 while [ "$1" = "-c" ]; do shift 2; done
 case "$1 $2" in
   "rev-parse --show-toplevel") pwd ;;
-  "remote get-url") echo git@github.com:DigitoMove/demo.git ;;
+  "remote get-url") echo https://fixture-user:fixture-only-token@github.com/DigitoMove/demo.git ;;
   "symbolic-ref --short") echo main ;;
   "rev-parse HEAD") cat .git/local ;;
   "rev-parse FETCH_HEAD") cat .git/fetched ;;
@@ -91,6 +91,7 @@ SH);
     {
         $runner = new DeploymentRunner(new ProjectRegistry());
         $this->assertSame(2, $runner->scan(true));
+        $this->actingAs($this->owner)->getJson('/admin/deployments/data')->assertOk()->assertDontSee('fixture-only-token');
         $this->assertDatabaseHas('deployment_projects', ['relative_path'=>'unapproved', 'status'=>'unregistered', 'approved'=>false]);
         $this->assertDatabaseHas('deployment_projects', ['relative_path'=>'example','status'=>'update_or_divergence',
             'local_sha'=>str_repeat('a',40), 'remote_sha'=>str_repeat('b',40), 'approved'=>true]);
