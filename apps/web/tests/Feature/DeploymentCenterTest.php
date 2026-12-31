@@ -27,7 +27,7 @@ class DeploymentCenterTest extends TestCase
         $data = array_replace([
             'id' => hash('sha256', 'demo.test'), 'relative_path' => 'demo.test',
             'repository' => 'digitomove/demo', 'branch' => 'main',
-            'local_sha' => str_repeat('a', 40), 'remote_sha' => str_repeat('b', 40),
+            'config_revision' => str_repeat('d',64), 'local_sha' => str_repeat('a', 40), 'remote_sha' => str_repeat('b', 40),
             'status' => 'update_or_divergence', 'approved' => true,
             'actions' => json_encode(array_keys(ProjectRules::ACTIONS)),
             'checked_at' => now(), 'created_at' => now(), 'updated_at' => now(),
@@ -39,7 +39,7 @@ class DeploymentCenterTest extends TestCase
     private function payload(array $p, array $overrides = []): array
     {
         return array_replace([
-            'project_id' => $p['id'], 'action' => 'pull', 'local_sha' => $p['local_sha'],
+            'project_id' => $p['id'], 'config_revision'=>$p['config_revision'], 'action' => 'pull', 'local_sha' => $p['local_sha'],
             'remote_sha' => $p['remote_sha'], 'password' => 'test-deployment-passphrase', 'confirm' => true,
         ], $overrides);
     }

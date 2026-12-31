@@ -57,7 +57,7 @@ SH);
 # Fail if the dashboard's test database or app key leaked to target processes.
 if [ -n "$DB_DATABASE" ] || [ -n "$APP_KEY" ]; then exit 91; fi
 [ "$1" = artisan ] && [ "$2" = optimize:clear ] && [ "$3" = --no-interaction ] || exit 92
-touch .git/clear-called
+if [ -d .git ]; then touch .git/clear-called; else touch clear-called; fi
 SH);
         chmod($php, 0700);
         $manifest = $this->fixture.'/approved.json';
@@ -82,7 +82,7 @@ SH);
     {
         $p = DB::table('deployment_projects')->where('relative_path','example')->first();
         $this->actingAs($this->owner)->postJson('/admin/deployments/queue', [
-            'project_id' => $p->id, 'local_sha' => $p->local_sha, 'remote_sha' => $p->remote_sha,
+            'project_id' => $p->id, 'config_revision'=>$p->config_revision, 'local_sha' => $p->local_sha, 'remote_sha' => $p->remote_sha,
             'action' => $action, 'password' => 'fixture-passphrase', 'confirm' => true,
         ])->assertAccepted();
     }
@@ -134,5 +134,90 @@ SH);
         touch($this->repo.'/.git/dirty');
         $runner->scan(true);
         $this->assertDatabaseHas('deployment_projects', ['relative_path'=>'example','status'=>'dirty']);
+    }
+
+    private function monorepoFixture(): DeploymentRunner
+    {
+        mkdir($this->repo.'/apps/web',0700,true);
+        rename($this->repo.'/artisan',$this->repo.'/apps/web/artisan');
+        rename($this->repo.'/composer.json',$this->repo.'/apps/web/composer.json');
+        mkdir($this->repo.'/apps/hidden',0700,true);
+        symlink($this->repo.'/apps/web',$this->repo.'/apps/linked');
+        config(['deployments.ui_registration_enabled'=>true, 'deployments.manifest'=>'',
+            'deployments.runtime_profiles'=>['fixture'=>['label'=>'Fixture PHP','php'=>$this->fixture.'/fake-php']]]);
+        $runner = new DeploymentRunner(new ProjectRegistry());
+        $runner->scan(true);
+        return $runner;
+    }
+
+    private function settingsPayload(array $overrides=[]): array
+    {
+        $p = DB::table('deployment_projects')->where('relative_path','example')->first();
+        return array_replace([
+            'project_id'=>$p->id,'repository'=>$p->detected_repository,'branch'=>$p->detected_branch,
+            'application_path'=>'apps/web','runtime_profile'=>'fixture','actions'=>['pull','clear'],
+            'enabled'=>true,'password'=>'fixture-passphrase','confirm'=>true,
+        ],$overrides);
+    }
+
+    public function test_owner_registers_detected_monorepo_subfolder_entirely_in_interface(): void
+    {
+        $runner=$this->monorepoFixture();
+        $p=DB::table('deployment_projects')->where('relative_path','example')->first();
+        $paths=array_column(json_decode($p->application_roots,true),'path');
+        $this->assertContains('apps/web',$paths);
+        $this->assertNotContains('apps/linked',$paths);
+        $this->assertSame('unregistered',$p->status);
+        $this->actingAs($this->owner)->getJson('/admin/deployments/data')->assertOk()->assertJsonPath('registration_enabled',true);
+        $this->postJson('/admin/deployments/settings',$this->settingsPayload())->assertAccepted();
+        $this->assertDatabaseHas('deployment_registrations',['project_id'=>$p->id,'application_path'=>'apps/web','enabled'=>true]);
+        $this->assertDatabaseCount('deployment_jobs',0); // Registering is never deployment.
+        $runner->scan(true);
+        $this->assertDatabaseHas('deployment_projects',['relative_path'=>'example','application_path'=>'apps/web','approved'=>true,'configuration_source'=>'interface']);
+        $this->queue('clear');
+        $this->postJson('/admin/deployments/settings',$this->settingsPayload(['enabled'=>false]))->assertStatus(409);
+        $this->assertTrue($runner->work());
+        $this->assertFileExists($this->repo.'/apps/web/clear-called');
+        $this->assertFileDoesNotExist($this->repo.'/.git/clear-called');
+        $this->assertDatabaseHas('deployment_jobs',['action'=>'clear','status'=>'succeeded']);
+        $runner->scan(true);
+        $this->postJson('/admin/deployments/settings',$this->settingsPayload(['enabled'=>false]))->assertAccepted();
+        $runner->scan(true);
+        $this->assertDatabaseHas('deployment_projects',['relative_path'=>'example','approved'=>false,'status'=>'unregistered']);
+    }
+
+    public function test_registration_rejects_unknown_folders_binaries_and_invalid_approval(): void
+    {
+        $this->monorepoFixture();
+        $other=User::factory()->create(['role'=>'admin']);
+        $this->actingAs($other)->postJson('/admin/deployments/settings',$this->settingsPayload())->assertForbidden();
+        $this->actingAs($this->owner)->postJson('/admin/deployments/settings',$this->settingsPayload(['application_path'=>'../../private']))->assertUnprocessable();
+        $this->postJson('/admin/deployments/settings',$this->settingsPayload(['runtime_profile'=>'/bin/sh']))->assertUnprocessable();
+        $this->postJson('/admin/deployments/settings',$this->settingsPayload(['password'=>'wrong']))->assertForbidden();
+        $this->postJson('/admin/deployments/settings',$this->settingsPayload(['actions'=>['migrate:fresh']]))->assertUnprocessable();
+        $this->assertDatabaseCount('deployment_registrations',0);
+    }
+
+    public function test_worker_rejects_tampered_registration_and_stale_configuration_revision(): void
+    {
+        $runner=$this->monorepoFixture();
+        $this->actingAs($this->owner)->postJson('/admin/deployments/settings',$this->settingsPayload())->assertAccepted();
+        $runner->scan(true);
+        $this->queue('clear');
+        // A database-only tamper must not authorize a different directory.
+        DB::table('deployment_registrations')->update(['application_path'=>'.']);
+        $this->assertTrue($runner->work());
+        $this->assertFileDoesNotExist($this->repo.'/apps/web/clear-called');
+        $this->assertDatabaseHas('deployment_jobs',['status'=>'failed','action'=>'clear']);
+    }
+
+    public function test_scan_cadence_saved_in_interface_without_changing_environment(): void
+    {
+        $this->monorepoFixture();
+        $this->actingAs($this->owner)->postJson('/admin/deployments/preferences',[
+            'scan_minutes'=>30,'password'=>'fixture-passphrase'
+        ])->assertOk();
+        $this->assertDatabaseHas('deployment_scan_state',['id'=>1,'interval_minutes'=>30]);
+        $this->getJson('/admin/deployments/data')->assertOk()->assertJsonPath('scan_minutes',30);
     }
 }

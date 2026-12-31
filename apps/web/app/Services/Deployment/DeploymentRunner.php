@@ -84,7 +84,7 @@ final class DeploymentRunner
     {
         if (PHP_SAPI !== 'cli' || !config('deployments.enabled')) return 0;
         $state = DB::table('deployment_scan_state')->where('id', 1)->first();
-        $interval = max(1, min(60, (int) config('deployments.scan_minutes')));
+        $interval = max(1, min(60, (int) ($state?->interval_minutes ?? config('deployments.scan_minutes'))));
         if (!$force && $state?->last_started_at
             && (!$state->requested_at || $state->requested_at <= $state->last_started_at)
             && \Illuminate\Support\Carbon::parse($state->last_started_at)->gt(now()->subMinutes($interval))) return 0;
@@ -102,6 +102,7 @@ final class DeploymentRunner
 
     private function scanProjects(): int
     {
+        DB::table('deployment_scan_state')->where('id',1)->update(['runtime_profiles'=>json_encode((new RuntimeProfiles())->summary(), JSON_THROW_ON_ERROR)]);
         $discovered = $this->registry->discover();
         $approved = $this->registry->approved();
         $paths = array_unique(array_merge(array_keys($discovered), array_keys($approved)));
@@ -116,12 +117,23 @@ final class DeploymentRunner
             $id = hash('sha256', $relative);
             $data = ['relative_path' => $relative, 'repository' => null, 'branch' => null,
                 'local_sha' => null, 'remote_sha' => null, 'status' => 'unregistered', 'approved' => false,
-                'actions' => '[]', 'checked_at' => now(), 'updated_at' => now()];
-            if (isset($discovered[$relative])) $data = array_replace($data, $this->registry->metadata($discovered[$relative]));
+                'actions' => '[]', 'checked_at' => now(), 'updated_at' => now(),
+                'detected_repository'=>null,'detected_branch'=>null,'application_path'=>null,'configuration_source'=>null,'config_revision'=>null,'self_locked'=>false,'application_roots'=>'[]'];
+            if (isset($discovered[$relative])) {
+                $path = $discovered[$relative];
+                $data = array_replace($data, $this->registry->metadata($path));
+                $data['detected_repository'] = $data['repository'];
+                $data['detected_branch'] = $data['branch'];
+                $data['self_locked'] = $this->registry->isDashboard($path);
+                $data['application_roots'] = json_encode($this->registry->applicationRoots($path), JSON_THROW_ON_ERROR);
+            }
             if (isset($approved[$relative])) {
                 try {
                     $project = $this->registry->project($relative);
                     $data['repository'] = $project['repository'];
+                    $data['application_path'] = $project['application_path'];
+                    $data['configuration_source'] = $project['source'];
+                    $data['config_revision'] = $project['config_revision'];
                     $data['branch'] = $project['branch'];
                     $data['approved'] = true;
                     $data['actions'] = json_encode($project['actions']);
@@ -139,7 +151,7 @@ final class DeploymentRunner
         }
         // Mark previously discovered, now missing checkouts unavailable rather than keeping stale action buttons.
         DB::table('deployment_projects')->whereNotIn('relative_path', $paths ?: [''])->update([
-            'status' => 'missing', 'approved' => false, 'actions' => '[]', 'updated_at' => now(),
+            'status' => 'missing', 'approved' => false, 'actions' => '[]', 'config_revision'=>null, 'application_roots'=>'[]', 'updated_at' => now(),
         ]);
         return $count;
     }
@@ -173,7 +185,7 @@ final class DeploymentRunner
                     || !hash_equals(hash('sha256', $job->project_path), $job->project_id)
                     || !ProjectRules::validSha($job->local_sha)) throw new RuntimeException('Invalid authorization or revision.');
                 $project = $this->registry->project($job->project_path);
-                if ($project['repository'] !== $job->repository || $project['branch'] !== $job->branch) throw new RuntimeException('Approved repository or branch changed.');
+                if (!$job->config_revision || !hash_equals($project['config_revision'], $job->config_revision) || $project['repository'] !== $job->repository || $project['branch'] !== $job->branch) throw new RuntimeException('Approved repository or branch changed.');
                 if (!in_array($job->action, $project['actions'], true)) throw new RuntimeException('Action is not approved for this checkout.');
                 if (ProjectRules::migrates($job->action) && !$job->backup_confirmed) throw new RuntimeException('A verified database backup is required.');
                 $local = $this->local($project);
@@ -190,7 +202,7 @@ final class DeploymentRunner
                     $steps[] = ['step' => $currentStep, 'status' => 'running'];
                     $this->saveSteps($job->id, $steps);
                     $project = $this->registry->project($job->project_path);
-                    if ($project['repository'] !== $job->repository || $project['branch'] !== $job->branch
+                    if (!hash_equals($project['config_revision'], $job->config_revision) || $project['repository'] !== $job->repository || $project['branch'] !== $job->branch
                         || !in_array($step, $project['actions'], true)) throw new RuntimeException('Project authorization changed.');
                     $current = $this->local($project);
                     if ($current['local_sha'] !== $expectedRevision || $current['dirty']) throw new RuntimeException('Checkout changed during deployment.');
